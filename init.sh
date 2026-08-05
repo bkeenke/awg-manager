@@ -33,6 +33,7 @@ usage() {
 installing() {
     check_running_as_root
     detect_os
+    check_architecture
     detect_and_update_package_manager
     install_package
     install_go
@@ -48,48 +49,43 @@ check_running_as_root() {
 }
 
 detect_os() {
-    # Detect the operating system
-    if [ -f /etc/lsb-release ]; then
-        OS=$(lsb_release -si)
-    elif [ -f /etc/os-release ]; then
+    # Only Debian and Ubuntu are supported
+    if [ -f /etc/os-release ]; then
         OS=$(awk -F= '/^NAME/{print $2}' /etc/os-release | tr -d '"')
-    elif [ -f /etc/redhat-release ]; then
-        OS=$(cat /etc/redhat-release | awk '{print $1}')
-    elif [ -f /etc/arch-release ]; then
-        OS="Arch"
     else
-        colorized_echo red "Unsupported operating system"
+        colorized_echo red "Unsupported operating system. Only Debian and Ubuntu are supported."
+        exit 1
+    fi
+
+    if [[ "$OS" != "Ubuntu"* ]] && [[ "$OS" != "Debian"* ]]; then
+        colorized_echo red "Unsupported operating system: $OS. Only Debian and Ubuntu are supported."
+        exit 1
+    fi
+}
+
+check_architecture() {
+    # Only AMD64 (x86_64) is supported
+    local ARCH=$(uname -m)
+    if [ "$ARCH" != "x86_64" ]; then
+        colorized_echo red "Unsupported architecture: $ARCH. Only AMD64 (x86_64) is supported."
         exit 1
     fi
 }
 
 detect_and_update_package_manager() {
     colorized_echo blue "Updating package manager"
-    if [[ "$OS" == "Ubuntu"* ]] || [[ "$OS" == "Debian"* ]]; then
-        PKG_MANAGER="apt-get"
-        $PKG_MANAGER update
-    else
-        colorized_echo red "Unsupported operating system"
-        exit 1
-    fi
+    PKG_MANAGER="apt-get"
+    $PKG_MANAGER update
 }
 
 install_package () {
-    if [ -z "$PKG_MANAGER" ]; then
-        detect_and_update_package_manager
-    fi
     colorized_echo blue "Installing Package"
-    if [[ "$OS" == "Ubuntu"* ]] || [[ "$OS" == "Debian"* ]]; then
-        $PKG_MANAGER -y install build-essential \
-        curl \
-        make \
-        git \
-        wget \
-        qrencode
-    else
-        colorized_echo red "Unsupported operating system"
-        exit 1
-    fi
+    $PKG_MANAGER -y install build-essential \
+    curl \
+    make \
+    git \
+    wget \
+    qrencode
 }
 
 install_go() {
