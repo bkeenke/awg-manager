@@ -1,252 +1,139 @@
-#!/bin/bash
-
-set -e
-
-colorized_echo() {
-    local color=$1
-    local text=$2
-
-    case $color in
-        "red")
-        printf "\e[91m${text}\e[0m\n";;
-        "green")
-        printf "\e[92m${text}\e[0m\n";;
-        "yellow")
-        printf "\e[93m${text}\e[0m\n";;
-        "blue")
-        printf "\e[94m${text}\e[0m\n";;
-        "magenta")
-        printf "\e[95m${text}\e[0m\n";;
-        "cyan")
-        printf "\e[96m${text}\e[0m\n";;
-        *)
-            echo "${text}"
-        ;;
-    esac
-}
-
-usage() {
-    echo "Usage: $0 {install}"
-    exit 1
-}
-
-installing() {
-    check_running_as_root
-    detect_os
-    check_architecture
-    detect_and_update_package_manager
-    install_package
-    install_go
-    install_awg_awg_tools
-    install_awg_manager
-}
-
-check_running_as_root() {
-    if [ "$(id -u)" != "0" ]; then
-        colorized_echo red "This command must be run as root."
-        exit 1
-    fi
-}
-
-detect_os() {
-    # Only Debian and Ubuntu are supported
-    if [ -f /etc/os-release ]; then
-        OS=$(awk -F= '/^NAME/{print $2}' /etc/os-release | tr -d '"')
-    else
-        colorized_echo red "Unsupported operating system. Only Debian and Ubuntu are supported."
-        exit 1
-    fi
-
-    if [[ "$OS" != "Ubuntu"* ]] && [[ "$OS" != "Debian"* ]]; then
-        colorized_echo red "Unsupported operating system: $OS. Only Debian and Ubuntu are supported."
-        exit 1
-    fi
-}
-
-check_architecture() {
-    # Only AMD64 (x86_64) is supported
-    local ARCH=$(uname -m)
-    if [ "$ARCH" != "x86_64" ]; then
-        colorized_echo red "Unsupported architecture: $ARCH. Only AMD64 (x86_64) is supported."
-        exit 1
-    fi
-}
-
-detect_and_update_package_manager() {
-    colorized_echo blue "Updating package manager"
-    PKG_MANAGER="apt-get"
-    $PKG_MANAGER update
-}
-
-install_package () {
-    colorized_echo blue "Installing Package"
-    $PKG_MANAGER -y install build-essential \
-    curl \
-    make \
-    git \
-    wget \
-    qrencode
-}
-
-install_go() {
-    if command -v go &> /dev/null; then
-        colorized_echo green "Go already installed: $(go version)"
-        return 0
-    fi
-
-    colorized_echo blue "Installing Go..."
-
-    local GO_VERSION="1.25.3"
-    local GO_ARCHIVE="go${GO_VERSION}.linux-amd64.tar.gz"
-    local TEMP_DIR=$(mktemp -d)
-
-    cd "$TEMP_DIR"
-    wget -q "https://go.dev/dl/${GO_ARCHIVE}" || {
-        colorized_echo red "Failed to download Go"
-        cd /tmp
-        rm -rf "$TEMP_DIR"
-        exit 1
-    }
-
-    rm -rf /usr/local/go
-    tar -C /usr/local -xzf "$GO_ARCHIVE" || {
-        colorized_echo red "Failed to extract Go"
-        cd /tmp
-        rm -rf "$TEMP_DIR"
-        exit 1
-    }
-
-    # Step out of temp directory before cleanup
-    cd /tmp
-    rm -rf "$TEMP_DIR"
-
-    # Add to PATH
-    if ! grep -q '/usr/local/go/bin' /etc/profile; then
-        echo 'export PATH=$PATH:/usr/local/go/bin' >> /etc/profile
-    fi
-    export PATH=$PATH:/usr/local/go/bin
-
-    if command -v go &> /dev/null; then
-        colorized_echo green "Go installed successfully: $(go version)"
-    else
-        colorized_echo red "Go installation failed"
-        exit 1
-    fi
-}
-
-install_awg_awg_tools() {
-    # Check if awg and amneziawg-go are already installed
-    if command -v awg &> /dev/null && command -v amneziawg-go &> /dev/null; then
-        colorized_echo green "AmneziaWG already installed"
-        return 0
-    fi
-
-    # Install amneziawg-go
-    if ! command -v amneziawg-go &> /dev/null; then
-        colorized_echo blue "Installing amneziawg-go..."
-
-        cd /tmp
-        rm -rf /opt/amnezia-go
-        git clone https://github.com/amnezia-vpn/amneziawg-go.git /opt/amnezia-go || {
-            colorized_echo red "Failed to clone amneziawg-go"
-            exit 1
-        }
-
-        cd /opt/amnezia-go
-        make || {
-            colorized_echo red "Failed to build amneziawg-go"
-            exit 1
-        }
-
-        cp /opt/amnezia-go/amneziawg-go /usr/bin/amneziawg-go
-        chmod +x /usr/bin/amneziawg-go
-
-        # Step out before cleanup
-        cd /tmp
-        rm -rf /opt/amnezia-go
-
-        if command -v amneziawg-go &> /dev/null; then
-            colorized_echo green "amneziawg-go installed successfully"
-        else
-            colorized_echo red "amneziawg-go installation failed"
-            exit 1
-        fi
-    else
-        colorized_echo green "amneziawg-go already installed"
-    fi
-
-    # Install awg-tools
-    if ! command -v awg &> /dev/null; then
-        colorized_echo blue "Installing awg-tools..."
-
-        cd /tmp
-        rm -rf /opt/amnezia-tools
-        git clone https://github.com/amnezia-vpn/amneziawg-tools.git /opt/amnezia-tools || {
-            colorized_echo red "Failed to clone amneziawg-tools"
-            exit 1
-        }
-
-        cd /opt/amnezia-tools/src
-        make || {
-            colorized_echo red "Failed to build awg-tools"
-            exit 1
-        }
-        make install || {
-            colorized_echo red "Failed to install awg-tools"
-            exit 1
-        }
-
-        # Step out before cleanup
-        cd /tmp
-        rm -rf /opt/amnezia-tools
-
-        if command -v awg &> /dev/null; then
-            colorized_echo green "awg-tools installed successfully"
-        else
-            colorized_echo red "awg-tools installation failed"
-            exit 1
-        fi
-    else
-        colorized_echo green "awg-tools already installed"
-    fi
-}
-
-install_awg_manager() {
-    local AWG_DIR="/etc/amnezia/amneziawg"
-    local AWG_SCRIPT="${AWG_DIR}/awg-manager.sh"
-
-    if [ -f "$AWG_SCRIPT" ]; then
-        colorized_echo green "awg-manager.sh already installed"
-        return 0
-    fi
-
-    colorized_echo blue "Installing awg-manager..."
-
-    mkdir -p "$AWG_DIR" || {
-        colorized_echo red "Failed to create directory ${AWG_DIR}"
-        exit 1
-    }
-
-    wget -q -O "$AWG_SCRIPT" https://raw.githubusercontent.com/jafnhaar/awg-manager/master/awg-manager.sh || {
-        colorized_echo red "Failed to download awg-manager.sh"
-        exit 1
-    }
-
-    chmod 700 "$AWG_SCRIPT"
-
-    if [ -f "$AWG_SCRIPT" ]; then
-        colorized_echo green "awg-manager.sh installed successfully"
-    else
-        colorized_echo red "awg-manager.sh installation failed"
-        exit 1
-    fi
-}
-
-case "$1" in
-    install)
-        shift; installing "$@"
-        ;;
-    *)
-        usage
-        ;;
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+release=v3.0.20260805
+home=/etc/amnezia/amneziawg
+unit=awg-quick@awg0
+backup=/var/backups/awg-manager
+action=${1:-}
+die() { echo "ERROR: $*" >&2; exit 1; }
+[[ $EUID == 0 ]] || die 'Run as root'
+case $action in
+    status) awg --version; amneziawg-go --version; exit ;;
+    install|update|rollback) ;;
+    *) die 'Usage: init.sh install|update|status|rollback' ;;
 esac
+. /etc/os-release
+[[ $ID == ubuntu || $ID == debian ]] && [[ $(uname -m) == x86_64 ]] ||
+    die 'Requires Debian or Ubuntu on AMD64'
+[[ -d /run/systemd/system ]] || die 'Requires systemd'
+if [[ $action == install && -e $home/awg-manager.sh ]]; then
+    die 'Already installed. Use update'
+fi
+if [[ $action == rollback ]]; then
+    [[ -f $backup/complete && -f $backup$home/awg-manager.sh ]] || die 'No previous manager installation'
+    if [[ ! -f $backup/was-awg3 && -f $home/awg0.conf ]] && grep -iq '^[[:space:]]*HeaderProtectionKey' "$home/awg0.conf"; then
+        die 'Restore the legacy profile before downgrading binaries'
+    fi
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+stage=$work/stage
+files=(/usr/bin/awg /usr/bin/awg-quick /usr/bin/amneziawg-go
+       /usr/lib/systemd/system/awg-quick@.service /usr/lib/systemd/system/awg-quick.target
+       /etc/sysctl.d/90-awg-manager.conf "$home/awg-manager.sh")
+
+fetch() {
+    curl -fsSL --retry 3 "$1" -o "$2"
+    echo "$3  $2" | sha256sum -c -
+}
+
+build() {
+    apt-get update
+    apt-get install -y build-essential ca-certificates curl iproute2 iptables \
+        qrencode procps util-linux
+    mkdir -p "$stage/usr/bin" "$stage/etc/sysctl.d" "$stage$home"
+    if [[ -n ${BASH_SOURCE[0]:-} && -f $(dirname "${BASH_SOURCE[0]}")/awg-manager.sh ]]; then
+        cp "$(dirname "${BASH_SOURCE[0]}")/awg-manager.sh" "$stage$home/"
+    else
+        curl -fsSL https://raw.githubusercontent.com/jafnhaar/awg-manager/master/awg-manager.sh \
+            -o "$stage$home/awg-manager.sh"
+    fi
+    bash -n "$stage$home/awg-manager.sh"
+    grep -q 'HeaderProtectionKey' "$stage$home/awg-manager.sh" || die 'Manager lacks AWG 3.0 support'
+    chmod 700 "$stage$home/awg-manager.sh"
+    cd "$work"
+    fetch https://go.dev/dl/go1.27.5.linux-amd64.tar.gz go.tar.gz \
+        174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+    tar -xzf go.tar.gz
+    fetch "https://codeload.github.com/amnezia-vpn/amneziawg-go/tar.gz/refs/tags/$release" daemon.tar.gz \
+        c3cff49b71955228017f0b939d8ec9aaa5a9b16ae95749a0f5f6b8cf27a19d47
+    fetch "https://codeload.github.com/amnezia-vpn/amneziawg-tools/tar.gz/refs/tags/$release" tools.tar.gz \
+        ac0966e4cab36bf40c7a621d269c47d94bd153b3fc3f205b371dd0f21d54f36d
+    tar -xzf daemon.tar.gz
+    tar -xzf tools.tar.gz
+    cd "amneziawg-go-${release#v}"
+    printf 'package main\nconst Version = "%s"\n' "$release" > version.go
+    GOTOOLCHAIN=local "$work/go/bin/go" build -mod=readonly -o "$stage/usr/bin/amneziawg-go" .
+    chmod 755 "$stage/usr/bin/amneziawg-go"
+    cd "$work/amneziawg-tools-${release#v}/src"
+    make
+    make install DESTDIR="$stage" WITH_WGQUICK=yes WITH_SYSTEMDUNITS=yes \
+        SYSTEMDUNITDIR=/usr/lib/systemd/system
+    printf 'net.ipv4.ip_forward=1\n' > "$stage/etc/sysctl.d/90-awg-manager.conf"
+    "$stage/usr/bin/awg" --version | grep -F "$release"
+    "$stage/usr/bin/amneziawg-go" --version | grep -F "$release"
+}
+
+if [[ $action != rollback ]]; then build; fi
+mkdir -p "$home"
+exec 9>"$home/.manager.lock"
+flock -n 9 || die 'Manager is busy'
+running=0
+if systemctl is-active --quiet "$unit"; then
+    running=1
+elif ip link show awg0 >/dev/null 2>&1; then
+    running=2
+fi
+
+restore() {
+    local file
+    for file in "${files[@]}"; do
+        if [[ -f $backup$file ]]; then
+            cp -p "$backup$file" "$file.new" && mv -f "$file.new" "$file" || return 1
+        else
+            rm -f "$file" || return 1
+        fi
+    done
+    systemctl daemon-reload || return 1
+    if ((running)); then
+        systemctl restart "$unit" || return 1
+        awg show awg0 >/dev/null || return 1
+    fi
+}
+
+if [[ $action == rollback ]]; then
+    if ((running == 2)); then awg-quick down awg0; fi
+    restore
+    echo 'Installation restored'
+    exit
+fi
+mkdir -p "$work/previous" /var/backups
+for file in "${files[@]}"; do
+    [[ -s $stage$file ]] || die "Missing staged file $file"
+    if [[ -f $file ]]; then
+        mkdir -p "$work/previous$(dirname "$file")"
+        cp -p "$file" "$work/previous$file"
+    fi
+done
+if [[ -f $home/awg0.conf ]] && grep -iq '^[[:space:]]*HeaderProtectionKey' "$home/awg0.conf"; then
+    touch "$work/previous/was-awg3"
+fi
+touch "$work/previous/complete"
+if [[ -d $backup ]]; then mv "$backup" "$work/older"; fi
+mv "$work/previous" "$backup"
+if ((running == 2)); then awg-quick down awg0; fi
+trap 'restore || echo "Recovery failed. Inspect $backup" >&2; rm -rf -- "$work"' EXIT
+for file in "${files[@]}"; do
+    cp -p "$stage$file" "$file.new"
+    mv -f "$file.new" "$file"
+done
+systemctl daemon-reload
+if ((running)); then
+    systemctl restart "$unit"
+    awg show awg0 >/dev/null
+fi
+trap 'rm -rf -- "$work"' EXIT
+echo "Installed $release. Existing profiles are unchanged."
